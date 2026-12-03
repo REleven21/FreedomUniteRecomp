@@ -10,7 +10,7 @@
  * The reported length is the whole interval between two game frames, waits
  * included: when the game keeps up it equals the target, so the system holds,
  * never lowers below what the game needs. Intervals over 250 ms (loading, the
- * app in the background) are not reported.
+ * app in the background) are not reported and reset the frame baseline.
  *
  * Loaded with dlopen: minSdk is 26 and the calls exist from 33 (setThreads
  * from 34; before that the session is made again when a thread joins). */
@@ -35,6 +35,7 @@ static void (*p_close)(APerformanceHintSession *);
 static int (*p_set_threads)(APerformanceHintSession *, const pid_t *, size_t);
 
 #define MAX_TIDS 8
+#define MAX_VALID_DT_NS 250000000ll
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_loaded;                  /* 0 not tried, 1 ready, -1 not available */
 static APerformanceHintManager *g_mgr;
@@ -90,7 +91,8 @@ void mhfu_perfhint_frame(int fps) {
     int64_t t = now_ns();
     pthread_mutex_lock(&g_lock);
     if (g_loaded > 0) {
-        int64_t target = 1000000000ll / (fps > 0 ? fps : 30);
+        int safe_fps = fps > 0 ? fps : 30;
+        int64_t target = 1000000000ll / safe_fps;
         if (g_dirty) {
             if (g_sess && p_set_threads && p_set_threads(g_sess, (const pid_t *)g_tids, (size_t)g_ntids) == 0) {
                 printf("perfhint: %d threads in the session\n", g_ntids);
@@ -105,9 +107,17 @@ void mhfu_perfhint_frame(int fps) {
             g_dirty = 0;
         }
         if (g_sess) {
-            if (target != g_target) { p_update_target(g_sess, target); g_target = target; }
-            int64_t dt = g_last ? t - g_last : 0;
-            if (dt > 0 && dt < 250000000ll) p_report(g_sess, dt);
+            if (target != g_target && p_update_target) {
+                if (p_update_target(g_sess, target) == 0) g_target = target;
+            }
+            if (g_last > 0 && t > g_last) {
+                int64_t dt = t - g_last;
+                if (dt < MAX_VALID_DT_NS && p_report) {
+                    p_report(g_sess, dt);
+                } else if (dt >= MAX_VALID_DT_NS) {
+                    t = 0;
+                }
+            }
         }
     }
     g_last = t;

@@ -63,12 +63,14 @@ jobs:
           submodules: false
           fetch-depth: 1
 
-      - name: Init psprecomp submodule if available
+      - name: Fetch psprecomp source if empty
         shell: bash
         run: |
-          if [ -f ".gitmodules" ] && grep -q 'path = psprecomp' .gitmodules; then
-            git submodule sync -- psprecomp || true
-            git submodule update --init --depth 1 -- psprecomp || echo "Warning: gagal update psprecomp, lanjutkan."
+          if [ -z "$(ls -A psprecomp 2>/dev/null)" ]; then
+            rm -rf psprecomp
+            git clone --depth 1 https://github.com/sp00nznet/psprecomp.git psprecomp || echo "Warning: gagal clone psprecomp, lanjutkan."
+          else
+            echo "Folder psprecomp sudah terisi."
           fi
 
       - name: Set up JDK 21

@@ -2,14 +2,19 @@ name: Build Android ARM64 APK
 
 on:
   push:
-    branches: [ main, master, android-opt ]
+    branches:
+      - main
+      - master
+      - android-opt
     tags:
       - 'v*'
     paths-ignore:
       - '**.md'
       - 'docs/**'
   pull_request:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   workflow_dispatch:
     inputs:
       build_type:
@@ -32,7 +37,7 @@ on:
           - FUC
           - ALL
       publish_release:
-        description: 'Upload APK ke GitHub Releases (hanya untuk build release)'
+        description: 'Upload APK ke GitHub Releases'
         required: true
         default: false
         type: boolean
@@ -61,7 +66,7 @@ jobs:
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '21'
 
       - name: Set up Android SDK, NDK & CMake
@@ -119,52 +124,51 @@ jobs:
 
       - name: Decode Release Keystore from Secrets
         id: decode_keystore
-        if: >-
-          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-          (github.event_name == 'workflow_dispatch' && inputs.build_type == 'release')
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "ANDROID_KEYSTORE_BASE64 belum diset; memakai debug signing."
+            echo "ANDROID_KEYSTORE_BASE64 kosong; memakai debug signing."
             echo "has_keystore=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           mkdir -p android/app/keystore
-          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/keystore/release.keystore
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > android/app/keystore/release.keystore
           echo "has_keystore=true" >> "$GITHUB_OUTPUT"
 
       - name: Build Android ARM64 APK
         working-directory: android
         env:
-          RELEASE_STORE_FILE: ${{ steps.decode_keystore.outputs.has_keystore == 'true' && 'keystore/release.keystore' || '' }}
+          HAS_KEYSTORE: ${{ steps.decode_keystore.outputs.has_keystore }}
           RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_NAME_VAL: ${{ github.ref_name }}
+          INPUT_BUILD_TYPE: ${{ inputs.build_type }}
+          INPUT_REGION: ${{ inputs.region }}
+        shell: bash
         run: |
           chmod +x ./gradlew
-          if [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          if [ "$EVENT_NAME" = "push" ] && [[ "$GITHUB_REF_NAME_VAL" == v* ]]; then
             BUILD_MODE="release"
+          elif [ -n "$INPUT_BUILD_TYPE" ]; then
+            BUILD_MODE="$INPUT_BUILD_TYPE"
           else
-            BUILD_MODE="${{ github.event.inputs.build_type || 'debug' }}"
+            BUILD_MODE="debug"
           fi
-          REGION_VAL="${{ github.event.inputs.region || 'EU' }}"
+
+          REGION_VAL="${INPUT_REGION:-EU}"
+          STORE_ARGS=""
+          if [ "$BUILD_MODE" = "release" ] && [ "$HAS_KEYSTORE" = "true" ]; then
+            STORE_ARGS="-PRELEASE_STORE_FILE=keystore/release.keystore -PRELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD -PRELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS -PRELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+          fi
 
           if [ "$BUILD_MODE" = "release" ]; then
-            ./gradlew assembleRelease \
-              -Pmhfu.abi=${{ env.ABI_FILTER }} \
-              -Pmhfu.region="$REGION_VAL" \
-              -PRELEASE_STORE_FILE="$RELEASE_STORE_FILE" \
-              -PRELEASE_STORE_PASSWORD="$RELEASE_STORE_PASSWORD" \
-              -PRELEASE_KEY_ALIAS="$RELEASE_KEY_ALIAS" \
-              -PRELEASE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD" \
-              --parallel --build-cache
+            ./gradlew assembleRelease -Pmhfu.abi=${{ env.ABI_FILTER }} -Pmhfu.region="$REGION_VAL" $STORE_ARGS --parallel --build-cache
           else
-            ./gradlew assembleDebug \
-              -Pmhfu.abi=${{ env.ABI_FILTER }} \
-              -Pmhfu.region="$REGION_VAL" \
-              --parallel --build-cache
+            ./gradlew assembleDebug -Pmhfu.abi=${{ env.ABI_FILTER }} -Pmhfu.region="$REGION_VAL" --parallel --build-cache
           fi
 
       - name: Clean up Keystore file
@@ -173,6 +177,11 @@ jobs:
 
       - name: Prepare APK for Artifact & Release
         id: prep_apk
+        env:
+          INPUT_REGION: ${{ inputs.region }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHORT_SHA: ${{ github.sha }}
         shell: bash
         run: |
           mkdir -p dist
@@ -181,16 +190,16 @@ jobs:
             echo "APK tidak ditemukan!"
             exit 1
           fi
-          REGION_VAL="${{ github.event.inputs.region || 'EU' }}"
-          TAG_NAME="${GITHUB_REF#refs/tags/}"
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            OUT_NAME="MHFU-Recomp-${TAG_NAME}-${REGION_VAL}-arm64-v8a.apk"
+          REGION_VAL="${INPUT_REGION:-EU}"
+          SHA7="${SHORT_SHA:0:7}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            OUT_NAME="MHFU-Recomp-${REF_NAME}-${REGION_VAL}-arm64-v8a.apk"
           else
-            OUT_NAME="MHFU-Recomp-${GITHUB_SHA::7}-${REGION_VAL}-arm64-v8a.apk"
+            OUT_NAME="MHFU-Recomp-${SHA7}-${REGION_VAL}-arm64-v8a.apk"
           fi
           cp "$APK_PATH" "dist/$OUT_NAME"
           echo "apk_file=dist/$OUT_NAME" >> "$GITHUB_OUTPUT"
-          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "out_name=$OUT_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload ARM64 APK Artifact
         uses: actions/upload-artifact@v4
@@ -198,16 +207,3 @@ jobs:
           name: MHFU-Recomp-arm64-apk
           path: ${{ steps.prep_apk.outputs.apk_file }}
           if-no-files-found: error
-
-      - name: Publish APK to GitHub Releases
-        if: >-
-          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-          (github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && inputs.publish_release)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event_name == 'push' && steps.prep_apk.outputs.tag_name || format('build-{0}', github.run_number) }}
-          name: ${{ github.event_name == 'push' && format('MHFU Recomp Android {0}', steps.prep_apk.outputs.tag_name) || format('MHFU Recomp Android Build #{0}', github.run_number) }}
-          files: ${{ steps.prep_apk.outputs.apk_file }}
-          draft: false
-          prerelease: ${{ github.event_name == 'workflow_dispatch' }}
-          generate_release_notes: true

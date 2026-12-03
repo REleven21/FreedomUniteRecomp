@@ -65,7 +65,7 @@ android {
                           "-DMHFU_PGO=${(project.findProperty('mhfu.pgo') ?: 'OFF').toString().toUpperCase()}"
                 // Optimised even in debug builds: an unoptimised recompiled game is too slow to try.
                 cFlags '-O2'
-                if (mhfuAll) targets(*mhfuHosts) else targets 'mhfu_host'
+                if (mhfuAll) targets(*mhfuHosts) else targets 'mhfu_host_eu'
             }
         }
         ndk {

@@ -86,6 +86,7 @@ jobs:
       - name: Install Android SDK, NDK & CMake
         shell: bash
         run: |
+          set -e
           mkdir -p "$ANDROID_HOME/cmdline-tools"
           SDKMANAGER=""
           for bin in "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager "$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager; do
@@ -105,8 +106,9 @@ jobs:
             SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           fi
 
+          echo "Memakai sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --channel=0 --no_https \
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --channel=0 \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0" \
@@ -177,7 +179,7 @@ jobs:
           HAS_KEYSTORE: ${{ steps.decode_keystore.outputs.has_keystore }}
           RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEYALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEYPASSWORD }}
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_NAME_VAL: ${{ github.ref_name }}
           INPUT_BUILD_TYPE: ${{ inputs.build_type }}

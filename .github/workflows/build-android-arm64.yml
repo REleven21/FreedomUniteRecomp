@@ -63,20 +63,12 @@ jobs:
           submodules: false
           fetch-depth: 1
 
-      - name: Init valid git submodules
+      - name: Init psprecomp submodule if available
         shell: bash
         run: |
-          if [ -f ".gitmodules" ]; then
-            while IFS= read -r sm_path; do
-              [ -z "$sm_path" ] && continue
-              sm_url=$(git config -f .gitmodules --get "submodule.${sm_path}.url" 2>/dev/null || true)
-              if [ -n "$sm_url" ]; then
-                echo "Updating submodule: $sm_path ($sm_url)"
-                git submodule update --init --depth 1 "$sm_path" || echo "Warning: gagal update $sm_path, lanjutkan."
-              else
-                echo "Skipping submodule tanpa URL: $sm_path"
-              fi
-            done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null | awk '{print $2}')
+          if [ -f ".gitmodules" ] && grep -q 'path = psprecomp' .gitmodules; then
+            git submodule sync -- psprecomp || true
+            git submodule update --init --depth 1 -- psprecomp || echo "Warning: gagal update psprecomp, lanjutkan."
           fi
 
       - name: Set up JDK 21

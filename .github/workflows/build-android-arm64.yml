@@ -85,19 +85,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK, NDK & CMake
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install Android Platforms, NDK & CMake
-        shell: bash
-        run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;${ANDROID_NDK_VERSION}" \
-            "cmake;${CMAKE_VERSION}"
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            ndk;27.0.12077973
+            cmake;3.22.1
 
       - name: Cache Gradle packages & wrapper
         uses: actions/cache@v4
@@ -162,7 +158,7 @@ jobs:
         env:
           HAS_KEYSTORE: ${{ steps.decode_keystore.outputs.has_keystore }}
           RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEYALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_NAME_VAL: ${{ github.ref_name }}

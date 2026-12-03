@@ -60,8 +60,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
           fetch-depth: 1
+
+      - name: Init valid git submodules
+        shell: bash
+        run: |
+          if [ -f ".gitmodules" ]; then
+            git submodule sync || true
+            while IFS= read -r path; do
+              [ -z "$path" ] && continue
+              url=$(git config -f .gitmodules --get "submodule.${path}.url" || true)
+              if [ -n "$url" ]; then
+                echo "Syncing submodule: $path ($url)"
+                git submodule update --init --depth 1 "$path" || echo "Warning: gagal init submodule $path, lanjutkan."
+              else
+                echo "Skipping submodule tanpa URL: $path"
+              fi
+            done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}')
+          fi
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4

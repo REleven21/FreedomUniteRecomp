@@ -67,17 +67,16 @@ jobs:
         shell: bash
         run: |
           if [ -f ".gitmodules" ]; then
-            git submodule sync || true
-            while IFS= read -r path; do
-              [ -z "$path" ] && continue
-              url=$(git config -f .gitmodules --get "submodule.${path}.url" || true)
-              if [ -n "$url" ]; then
-                echo "Syncing submodule: $path ($url)"
-                git submodule update --init --depth 1 "$path" || echo "Warning: gagal init submodule $path, lanjutkan."
+            while IFS= read -r sm_path; do
+              [ -z "$sm_path" ] && continue
+              sm_url=$(git config -f .gitmodules --get "submodule.${sm_path}.url" 2>/dev/null || true)
+              if [ -n "$sm_url" ]; then
+                echo "Updating submodule: $sm_path ($sm_url)"
+                git submodule update --init --depth 1 "$sm_path" || echo "Warning: gagal update $sm_path, lanjutkan."
               else
-                echo "Skipping submodule tanpa URL: $path"
+                echo "Skipping submodule tanpa URL: $sm_path"
               fi
-            done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}')
+            done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null | awk '{print $2}')
           fi
 
       - name: Set up JDK 21
@@ -88,13 +87,17 @@ jobs:
 
       - name: Set up Android SDK, NDK & CMake
         uses: android-actions/setup-android@v3
-        with:
-          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
-          cmake-version: ${{ env.CMAKE_VERSION }}
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
+
+      - name: Install Android Platforms, NDK & CMake
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"
 
       - name: Cache Gradle packages & wrapper
         uses: actions/cache@v4

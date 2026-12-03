@@ -298,6 +298,9 @@ static const char *const k_group_name[G_COUNT] = { "stick", "dpad", "face", "l",
 #define COMBOS 3
 static uint32_t g_combo[COMBOS] = { 0x1000u | 0x2000u, 0, 0 };   /* Triangle + Circle by default */
 static SDL_AtomicInt g_combo_dirty;                    /* set from Java: save on the SDL thread */
+enum { COMBO_MODE_SIMULTANEOUS = 0, COMBO_MODE_SEQUENCE = 1 };
+static int g_combo_mode[COMBOS] = { COMBO_MODE_SIMULTANEOUS, COMBO_MODE_SEQUENCE, COMBO_MODE_SIMULTANEOUS };
+static uint64_t g_combo_seq_until;
 /* A short buzz when a button is touched: 0 off, 1 light, 2 medium, 3 strong. */
 static int g_vibe;
 /* The button styles, chosen in the drawer: the PSP's face buttons and d-pad
@@ -841,7 +844,11 @@ static const skill k_skills[11][SKILLS] = {
     [5] = { AIM },                                     /* Light Bowgun */
     [6] = { { ICON_DEMON, PSP_CTRL_RTRIGGER }, { ICON_DANCE, PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE } },  /* Dual Blades */
     [7] = { { ICON_SPIRIT, PSP_CTRL_RTRIGGER }, { ICON_FADE, PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE } },  /* Long Sword */
-    [9] = { GUARD },                                   /* Gunlance */
+    [9] = {
+        GUARD,
+        { ICON_USE, PSP_CTRL_RTRIGGER | PSP_CTRL_CIRCLE },
+        { ICON_CHARGE, PSP_CTRL_RTRIGGER | PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE }
+    },                                                          /* Gunlance */
     [10] = { AIM },                                    /* Bow */
 };
 #undef GUARD
@@ -1149,6 +1156,43 @@ static int hit(const layout *L, float x, float y) {
     return T_NONE;
 }
 
+static uint32_t combo_eval_bits(int slot, int held) {
+    if (slot < 0 || slot >= COMBOS) return 0;
+    const uint32_t bits = g_combo[slot];
+    if (!bits) return 0;
+    if (g_combo_mode[slot] == COMBO_MODE_SIMULTANEOUS) {
+        return held ? bits : 0;
+    }
+    static const uint32_t seq_order[] = {
+        PSP_CTRL_RTRIGGER, PSP_CTRL_LTRIGGER,
+        PSP_CTRL_TRIANGLE, PSP_CTRL_CIRCLE, PSP_CTRL_CROSS, PSP_CTRL_SQUARE,
+        PSP_CTRL_UP, PSP_CTRL_DOWN, PSP_CTRL_LEFT, PSP_CTRL_RIGHT,
+        PSP_CTRL_SELECT, PSP_CTRL_START
+    };
+    uint32_t steps[12];
+    int nsteps = 0;
+    for (size_t i = 0; i < sizeof(seq_order) / sizeof(seq_order[0]); i++) {
+        if (bits & seq_order[i]) steps[nsteps++] = seq_order[i];
+    }
+    if (nsteps == 0) return held ? bits : 0;
+    static uint64_t s_start[COMBOS];
+    static int s_was_held[COMBOS];
+    const uint64_t now = SDL_GetTicks();
+    const uint64_t step_ms = 65;
+    if (!held) {
+        s_was_held[slot] = 0;
+        return 0;
+    }
+    if (!s_was_held[slot]) {
+        s_start[slot] = now;
+        s_was_held[slot] = 1;
+        g_combo_seq_until = now + (uint64_t)nsteps * step_ms + 20;
+    }
+    const int idx = (int)((now - s_start[slot]) / step_ms);
+    if (idx < nsteps) return steps[idx];
+    return 0;
+}
+
 static uint32_t elem_button(int e) {
     switch (e) {
     case T_CROSS: return PSP_CTRL_CROSS;     case T_CIRCLE: return PSP_CTRL_CIRCLE;
@@ -1180,7 +1224,10 @@ static uint32_t elem_button(int e) {
     }
     case T_COMBO0: case T_COMBO1: case T_COMBO2: {
         int cs[COMBOS];
-        return group_shown(G_COMBO) && e - T_COMBO0 < combos_now(cs) ? g_combo[cs[e - T_COMBO0]] : 0;
+        const int nc = combos_now(cs);
+        const int idx = e - T_COMBO0;
+        if (!group_shown(G_COMBO) || idx < 0 || idx >= nc) return 0;
+        return combo_eval_bits(cs[idx], elem_held(e));
     }
     default: return 0;
     }
@@ -1323,6 +1370,8 @@ static void touch_update(float w, float h) {
 static void touch_release_all(void) {
     memset(g_fingers, 0, sizeof g_fingers);
     g_touch_buttons = 0;
+    g_combo_seq_until = 0;
+    for (int i = 0; i < COMBOS; i++) combo_eval_bits(i, 0);
     g_held_elems = 0;
     g_skill_down = 0;
     g_attack_held = 0;

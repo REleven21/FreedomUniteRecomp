@@ -46,7 +46,10 @@ permissions:
   contents: write
 
 env:
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_NDK_VERSION: "27.0.12077973"
+  ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.0.12077973
   CMAKE_VERSION: "3.22.1"
   ABI_FILTER: "arm64-v8a"
   GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g"
@@ -61,6 +64,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: false
+          clean: false
           fetch-depth: 1
 
       - name: Fetch psprecomp source if empty
@@ -79,15 +83,35 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
-            ndk;27.0.12077973
-            cmake;3.22.1
+      - name: Install Android SDK, NDK & CMake
+        shell: bash
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          SDKMANAGER=""
+          for bin in "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager "$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager; do
+            if [ -x "$bin" ]; then
+              SDKMANAGER="$bin"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Mengunduh Android command-line tools..."
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools_extract
+            mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+            mv /tmp/cmdtools_extract/cmdline-tools/* "$ANDROID_HOME/cmdline-tools/latest/"
+            rm -rf /tmp/cmdtools.zip /tmp/cmdtools_extract
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --channel=0 --no_https \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"
 
       - name: Cache Gradle packages & wrapper
         uses: actions/cache@v4
@@ -116,7 +140,7 @@ jobs:
         run: |
           if [ -f "scripts/build-ffmpeg-android.sh" ]; then
             chmod +x scripts/build-ffmpeg-android.sh
-            ABI="${{ env.ABI_FILTER }}" ANDROID_NDK_HOME="$ANDROID_NDK_ROOT" ./scripts/build-ffmpeg-android.sh
+            ABI="${{ env.ABI_FILTER }}" ANDROID_NDK_HOME="$ANDROID_NDK_HOME" ./scripts/build-ffmpeg-android.sh
           else
             echo "Script build-ffmpeg-android.sh tidak ditemukan, melewati langkah ini."
           fi

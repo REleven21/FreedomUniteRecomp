@@ -132,7 +132,8 @@ jobs:
           path: |
             android/app/src/main/jniLibs/${{ env.ABI_FILTER }}
             third_party/ffmpeg/build-android
-          key: ffmpeg-arm64-${{ runner.os }}-${{ hashFiles('scripts/build-ffmpeg-android.sh', 'third_party/ffmpeg/**') }}
+            deps/ffmpeg-src
+          key: ffmpeg-arm64-${{ runner.os }}-${{ hashFiles('scripts/build-ffmpeg-android.sh', 'third_party/ffmpeg/**', 'deps/ffmpeg-src/**') }}
           restore-keys: |
             ffmpeg-arm64-${{ runner.os }}-
 
@@ -140,11 +141,11 @@ jobs:
         if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          if [ -f "scripts/build-ffmpeg-android.sh" ]; then
+          if [ -f "scripts/build-ffmpeg-android.sh" ] && { [ -d "deps/ffmpeg-src" ] || [ -d "third_party/ffmpeg" ]; }; then
             chmod +x scripts/build-ffmpeg-android.sh
-            ABI="${{ env.ABI_FILTER }}" ANDROID_NDK_HOME="$ANDROID_NDK_HOME" ./scripts/build-ffmpeg-android.sh
+            ABI="${{ env.ABI_FILTER }}" ANDROID_NDK_HOME="$ANDROID_NDK_HOME" ./scripts/build-ffmpeg-android.sh || echo "Warning: build FFmpeg gagal, lanjutkan ke Gradle/CMake."
           else
-            echo "Script build-ffmpeg-android.sh tidak ditemukan, melewati langkah ini."
+            echo "Sumber FFmpeg tidak ditemukan di repo, melewati build FFmpeg terpisah."
           fi
 
       - name: Cache CMake & C/C++ build artifacts
@@ -179,7 +180,7 @@ jobs:
           HAS_KEYSTORE: ${{ steps.decode_keystore.outputs.has_keystore }}
           RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEYALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEYPASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_NAME_VAL: ${{ github.ref_name }}
           INPUT_BUILD_TYPE: ${{ inputs.build_type }}

@@ -1,0 +1,213 @@
+name: Build Android ARM64 APK
+
+on:
+  push:
+    branches: [ main, master, android-opt ]
+    tags:
+      - 'v*'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Tipe build Gradle (debug atau release)'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - debug
+          - release
+      region:
+        description: 'Region game (EU, US, JP, FUC, atau ALL)'
+        required: true
+        default: 'EU'
+        type: choice
+        options:
+          - EU
+          - US
+          - JP
+          - FUC
+          - ALL
+      publish_release:
+        description: 'Upload APK ke GitHub Releases (hanya untuk build release)'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  ANDROID_NDK_VERSION: "27.0.12077973"
+  CMAKE_VERSION: "3.22.1"
+  ABI_FILTER: "arm64-v8a"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g"
+
+jobs:
+  build-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK, NDK & CMake
+        uses: android-actions/setup-android@v3
+        with:
+          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
+          cmake-version: ${{ env.CMAKE_VERSION }}
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+
+      - name: Cache Gradle packages & wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-arm64-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-arm64-${{ runner.os }}-
+
+      - name: Cache FFmpeg Android build
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/jniLibs/${{ env.ABI_FILTER }}
+            third_party/ffmpeg/build-android
+          key: ffmpeg-arm64-${{ runner.os }}-${{ hashFiles('scripts/build-ffmpeg-android.sh', 'third_party/ffmpeg/**') }}
+          restore-keys: |
+            ffmpeg-arm64-${{ runner.os }}-
+
+      - name: Build FFmpeg for ARM64 (if not cached)
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          if [ -f "scripts/build-ffmpeg-android.sh" ]; then
+            chmod +x scripts/build-ffmpeg-android.sh
+            ABI="${{ env.ABI_FILTER }}" ANDROID_NDK_HOME="$ANDROID_NDK_ROOT" ./scripts/build-ffmpeg-android.sh
+          else
+            echo "Script build-ffmpeg-android.sh tidak ditemukan, melewati langkah ini."
+          fi
+
+      - name: Cache CMake & C/C++ build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/.cxx
+            android/app/.cxx
+            android/app/build/intermediates/cmake
+          key: cmake-arm64-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'android/**/CMakeLists.txt', 'host/**/*') }}
+          restore-keys: |
+            cmake-arm64-${{ runner.os }}-
+
+      - name: Decode Release Keystore from Secrets
+        id: decode_keystore
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.build_type == 'release')
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 belum diset; memakai debug signing."
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p android/app/keystore
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/keystore/release.keystore
+          echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build Android ARM64 APK
+        working-directory: android
+        env:
+          RELEASE_STORE_FILE: ${{ steps.decode_keystore.outputs.has_keystore == 'true' && 'keystore/release.keystore' || '' }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          if [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            BUILD_MODE="release"
+          else
+            BUILD_MODE="${{ github.event.inputs.build_type || 'debug' }}"
+          fi
+          REGION_VAL="${{ github.event.inputs.region || 'EU' }}"
+
+          if [ "$BUILD_MODE" = "release" ]; then
+            ./gradlew assembleRelease \
+              -Pmhfu.abi=${{ env.ABI_FILTER }} \
+              -Pmhfu.region="$REGION_VAL" \
+              -PRELEASE_STORE_FILE="$RELEASE_STORE_FILE" \
+              -PRELEASE_STORE_PASSWORD="$RELEASE_STORE_PASSWORD" \
+              -PRELEASE_KEY_ALIAS="$RELEASE_KEY_ALIAS" \
+              -PRELEASE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD" \
+              --parallel --build-cache
+          else
+            ./gradlew assembleDebug \
+              -Pmhfu.abi=${{ env.ABI_FILTER }} \
+              -Pmhfu.region="$REGION_VAL" \
+              --parallel --build-cache
+          fi
+
+      - name: Clean up Keystore file
+        if: always()
+        run: rm -f android/app/keystore/release.keystore
+
+      - name: Prepare APK for Artifact & Release
+        id: prep_apk
+        shell: bash
+        run: |
+          mkdir -p dist
+          APK_PATH=$(find android -path "*/outputs/apk/*" -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "APK tidak ditemukan!"
+            exit 1
+          fi
+          REGION_VAL="${{ github.event.inputs.region || 'EU' }}"
+          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            OUT_NAME="MHFU-Recomp-${TAG_NAME}-${REGION_VAL}-arm64-v8a.apk"
+          else
+            OUT_NAME="MHFU-Recomp-${GITHUB_SHA::7}-${REGION_VAL}-arm64-v8a.apk"
+          fi
+          cp "$APK_PATH" "dist/$OUT_NAME"
+          echo "apk_file=dist/$OUT_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Upload ARM64 APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MHFU-Recomp-arm64-apk
+          path: ${{ steps.prep_apk.outputs.apk_file }}
+          if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && inputs.publish_release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'push' && steps.prep_apk.outputs.tag_name || format('build-{0}', github.run_number) }}
+          name: ${{ github.event_name == 'push' && format('MHFU Recomp Android {0}', steps.prep_apk.outputs.tag_name) || format('MHFU Recomp Android Build #{0}', github.run_number) }}
+          files: ${{ steps.prep_apk.outputs.apk_file }}
+          draft: false
+          prerelease: ${{ github.event_name == 'workflow_dispatch' }}
+          generate_release_notes: true

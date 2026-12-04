@@ -64,7 +64,8 @@ android {
                           // -Pmhfu.pgo=gen|use: profile-guided optimisation (scripts/pgo-android.ps1)
                           "-DMHFU_PGO=${(project.findProperty('mhfu.pgo') ?: 'OFF').toString().toUpperCase()}"
                 // Optimised even in debug builds: an unoptimised recompiled game is too slow to try.
-                cFlags '-O2'
+                cFlags '-O3', '-march=armv8.2-a+dotprod+fp16'
+                cppFlags '-O3', '-march=armv8.2-a+dotprod+fp16'
                 if (mhfuHosts) targets(*mhfuHosts) else targets 'mhfu_net'
             }
         }

@@ -174,6 +174,138 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > android/app/keystore/release.keystore
           echo "has_keystore=true" >> "$GITHUB_OUTPUT"
 
+      - name: Recompile US EBOOT & DATA.BIN (work/us)
+        env:
+          EBOOT_URL: ${{ secrets.MHFU_US_EBOOT_URL }}
+          DATABIN_URL: ${{ secrets.MHFU_US_DATABIN_URL }}
+        shell: bash
+        run: |
+          set -e
+          mkdir -p /tmp/recomp_input /tmp/recomp_build work/us/overlays work/us/gen work/us/gen_ovl
+
+          if [ -z "$EBOOT_URL" ] || [ -z "$DATABIN_URL" ]; then
+            echo "ERROR: Set secret MHFU_US_EBOOT_URL dan MHFU_US_DATABIN_URL agar work/us/gen dan work/us/gen_ovl bisa dibuat."
+            exit 1
+          fi
+
+          curl -fsSL "$EBOOT_URL" -o /tmp/recomp_input/ULUS10391_EBOOT.BIN
+          curl -fsSL "$DATABIN_URL" -o /tmp/recomp_input/DATA.BIN
+
+          # 1. Build allegrexrecomp dan mhfu_ovl di Linux runner
+          cmake -S psprecomp -B /tmp/recomp_build/psprecomp -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/recomp_build/psprecomp --target allegrexrecomp -j"$(nproc)"
+
+          cmake -S . -B /tmp/recomp_build/host -DCMAKE_BUILD_TYPE=Release \
+            -DMHFU_GEN_DIR="$(pwd)/work/us/gen" \
+            -DMHFU_OVL_DIR="$(pwd)/work/us/gen_ovl"
+          cmake --build /tmp/recomp_build/host --target mhfu_ovl -j"$(nproc)"
+
+          RECOMP_BIN=$(find /tmp/recomp_build/psprecomp -name allegrexrecomp -type f | head -n 1)
+          OVL_BIN=$(find /tmp/recomp_build/host -name mhfu_ovl -type f | head -n 1)
+          test -x "$RECOMP_BIN" && test -x "$OVL_BIN"
+
+          # 2. Ekstrak overlay dari DATA.BIN memakai ULUS10391_EBOOT.BIN
+          python3 tools/re/databin.py /tmp/recomp_input/ULUS10391_EBOOT.BIN /tmp/recomp_input/DATA.BIN overlays work/us/overlays | tail -n 1
+
+          # Siapkan seeds EBOOT US jika ada
+          MAIN_SEEDS="/tmp/recomp_build/main_seeds.txt"
+          echo "# EBOOT seeds" > "$MAIN_SEEDS"
+          if [ -f "seeds/us/eboot.txt" ]; then
+            cat seeds/us/eboot.txt >> "$MAIN_SEEDS"
+          fi
+
+          # Masukkan built-in mods region US bila ada
+          rm -f work/us/overlays/mod_*.bin
+          if [ -d "mods/builtin/us" ]; then
+            for m in mods/builtin/us/*.bin; do
+              [ -e "$m" ] && cp "$m" "work/us/overlays/mod_$(basename "$m")"
+            done
+          fi
+
+          # 3. Recompile overlays ke work/us/gen_ovl
+          : > /tmp/recomp_build/ovl_table.txt
+          : > /tmp/recomp_build/ovl_decls.txt
+          : > /tmp/recomp_build/seen_hashes.txt
+          OVL_COUNT=0
+
+          for bin in work/us/overlays/*.bin; do
+            [ -e "$bin" ] || continue
+            base_name=$(basename "$bin" .bin)
+            elf_path="work/us/gen_ovl/${base_name}.elf"
+            line=$("$OVL_BIN" "$bin" "$elf_path" "$MAIN_SEEDS" 2>/dev/null) || {
+              rm -f "$elf_path"
+              continue
+            }
+            [ -z "$line" ] && { rm -f "$elf_path"; continue; }
+
+            hash=$(echo "$line" | awk '{print $1}')
+            base_addr=$(echo "$line" | awk '{print $2}')
+            sym_name=$(echo "$line" | cut -d' ' -f3- | tr -c 'A-Za-z0-9._-' '_')
+
+            if grep -qx "$hash" /tmp/recomp_build/seen_hashes.txt; then
+              rm -f "$elf_path"
+              continue
+            fi
+            echo "$hash" >> /tmp/recomp_build/seen_hashes.txt
+
+            tag="ov${hash}"
+            out_dir="work/us/gen_ovl/${tag}"
+            mkdir -p "$out_dir"
+            if [ -f "seeds/us/${tag}.txt" ]; then
+              "$RECOMP_BIN" emit "$elf_path" "$out_dir" "$tag" --seeds "seeds/us/${tag}.txt" >/dev/null
+            else
+              "$RECOMP_BIN" emit "$elf_path" "$out_dir" "$tag" >/dev/null
+            fi
+            rm -f "$elf_path"
+
+            python3 - <<PYEOF
+import glob, re
+from pathlib import Path
+tag = "${tag}"
+for fp in glob.glob(f"{out_dir}/*"):
+    p = Path(fp)
+    if p.is_file():
+        s = p.read_text(encoding="utf-8", errors="ignore")
+        s = re.sub(r"\bpsp_(func|at|body|import)_([0-9A-F]{8})\b", rf"{tag}_\1_\2", s)
+        s = s.replace("psp_recomp_register", f"{tag}_register")
+        p.write_text(s, encoding="utf-8")
+PYEOF
+
+            echo "    { 0x${hash}u, 0x${base_addr}u, \"${sym_name}\", ${tag}_register }," >> /tmp/recomp_build/ovl_table.txt
+            echo "void ${tag}_register(void);" >> /tmp/recomp_build/ovl_decls.txt
+            OVL_COUNT=$((OVL_COUNT + 1))
+          done
+
+          if [ "$OVL_COUNT" -gt 0 ]; then
+            sort -u /tmp/recomp_build/ovl_decls.txt -o /tmp/recomp_build/ovl_decls.txt
+            {
+              echo "/* Generated for US overlays */"
+              echo '#include "overlays.h"'
+              cat /tmp/recomp_build/ovl_decls.txt
+              echo ""
+              echo "const mhfu_overlay mhfu_overlays[] = {"
+              cat /tmp/recomp_build/ovl_table.txt
+              echo "};"
+              echo "const int mhfu_noverlays = ${OVL_COUNT};"
+            } > work/us/gen_ovl/overlays.c
+          fi
+
+          # 4. Recompile ULUS10391_EBOOT.BIN ke work/us/gen
+          cp /tmp/recomp_input/ULUS10391_EBOOT.BIN work/us/ULUS10391_EBOOT.BIN
+          "$RECOMP_BIN" info work/us/ULUS10391_EBOOT.BIN > work/us/info.txt || true
+          rm -rf work/us/gen/*
+          "$RECOMP_BIN" emit work/us/ULUS10391_EBOOT.BIN work/us/gen mhfu --seeds "$MAIN_SEEDS" >/dev/null
+
+          printf '/* Generated for US region */\n#define MHFU_REGION_US 1\n' > work/us/gen/mhfu_region_gen.h
+
+          # 5. Terapkan 60 FPS patch dan built-in mods untuk region US
+          python3 tools/fps60_patch.py --region US work/us/gen work/us/gen_ovl
+          python3 tools/mods_patch.py --region US work/us/gen work/us/gen_ovl
+
+          # 6. Bersihkan file game mentah & file sementara sebelum Gradle build
+          rm -rf /tmp/recomp_input /tmp/recomp_build work/us/overlays work/us/ULUS10391_EBOOT.BIN
+          ls -la work/us/gen work/us/gen_ovl | head -n 20
+
       - name: Build Android ARM64 APK
         working-directory: android
         env:

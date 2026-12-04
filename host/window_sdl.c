@@ -482,17 +482,17 @@ static layout layout_for(float w, float h) {
     L.w = w;
     L.h = h;
     const float def[G_COUNT][2] = {
-        { 0.24f * h, h - 0.26f * h }, { 0.24f * h, 0.40f * h }, { w - 0.25f * h, 0.50f * h },
+        { 0.24f * h, h - 0.26f * h }, { 0.24f * h, 0.40f * h }, { w - 0.24f * h, 0.63f * h },
         { 0.20f * h, 0.09f * h }, { w - 0.20f * h, 0.09f * h },
         { w / 2 - 0.13f * h, h - 0.0725f * h }, { w / 2 + 0.13f * h, h - 0.0725f * h },
-        { 0.08f * h, 0.20f * h },                      /* the menu button: top left, under the L pill (Start, chat right of it) */
+        { 0.08f * h, 0.20f * h },
         { w - 0.58f * h, h - 0.20f * h }, { w - 0.56f * h, 0.50f * h },
-        { w - 0.26f * h, 0.60f * h }, { w - 0.13f * h, 0.88f * h }, { w - 0.44f * h, 0.88f * h },
+        { w - 0.24f * h, 0.63f * h }, { w - 0.12f * h, 0.88f * h }, { w - 0.34f * h, 0.88f * h },
         { w - 0.16f * h, 0.76f * h },
-        { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 },        /* draw, use, kick, bag: from the face buttons, below */
-        { 0, 0 }, { 0, 0 }, { 0, 0 },                  /* yes/no, the menus' row, the action button: likewise */
-        { 0, 0 },                                      /* pick up: the face buttons' middle */
-        { 0, 0 },                                      /* the combo buttons: above the face buttons */
+        { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 },
+        { 0, 0 }, { 0, 0 }, { 0, 0 },
+        { 0, 0 },
+        { 0, 0 },
     };
     for (int g = 0; g < G_COUNT; g++) {
         L.x[g] = g_place[g].set ? g_place[g].cx * w : def[g][0];
@@ -836,20 +836,17 @@ typedef struct { int pic; uint32_t bits; } skill;
 #define GUARD { ICON_GUARD, PSP_CTRL_RTRIGGER }
 #define AIM   { ICON_AIM, PSP_CTRL_RTRIGGER }
 static const skill k_skills[11][SKILLS] = {
-    [0] = { GUARD },                                   /* Great Sword */
-    [1] = { AIM },                                     /* Heavy Bowgun */
-    [2] = { { ICON_CHARGE, PSP_CTRL_RTRIGGER } },      /* Hammer */
-    [3] = { GUARD },                                   /* Lance */
-    [4] = { GUARD },                                   /* Sword and Shield */
-    [5] = { AIM },                                     /* Light Bowgun */
-    [6] = { { ICON_DEMON, PSP_CTRL_RTRIGGER }, { ICON_DANCE, PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE } },  /* Dual Blades */
-    [7] = { { ICON_SPIRIT, PSP_CTRL_RTRIGGER }, { ICON_FADE, PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE } },  /* Long Sword */
-    [9] = {
-        GUARD,
-        { ICON_USE, PSP_CTRL_RTRIGGER | PSP_CTRL_CIRCLE },
-        { ICON_CHARGE, PSP_CTRL_RTRIGGER | PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE }
-    },                                                          /* Gunlance */
-    [10] = { AIM },                                    /* Bow */
+    [0] = { GUARD, { ICON_DRAW, PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE }, { ICON_CHARGE, PSP_CTRL_TRIANGLE } },
+    [1] = { AIM, { ICON_USE, PSP_CTRL_TRIANGLE }, { ICON_CHARGE, PSP_CTRL_CIRCLE } },
+    [2] = { { ICON_CHARGE, PSP_CTRL_RTRIGGER }, { ICON_DRAW, PSP_CTRL_TRIANGLE }, { ICON_USE, PSP_CTRL_CIRCLE } },
+    [3] = { GUARD, { ICON_DRAW, PSP_CTRL_TRIANGLE }, { ICON_CHARGE, PSP_CTRL_RTRIGGER | PSP_CTRL_TRIANGLE } },
+    [4] = { GUARD, { ICON_USE, PSP_CTRL_RTRIGGER | PSP_CTRL_SQUARE }, { ICON_DRAW, PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE } },
+    [5] = { AIM, { ICON_USE, PSP_CTRL_TRIANGLE }, { ICON_CHARGE, PSP_CTRL_CIRCLE } },
+    [6] = { { ICON_DEMON, PSP_CTRL_RTRIGGER }, { ICON_DANCE, PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE }, { ICON_DRAW, PSP_CTRL_TRIANGLE } },
+    [7] = { { ICON_SPIRIT, PSP_CTRL_RTRIGGER }, { ICON_FADE, PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE }, { ICON_DRAW, PSP_CTRL_TRIANGLE } },
+    [8] = { { ICON_DRAW, PSP_CTRL_TRIANGLE }, { ICON_USE, PSP_CTRL_CIRCLE }, { ICON_CHARGE, PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE } },
+    [9] = { GUARD, { ICON_USE, PSP_CTRL_RTRIGGER | PSP_CTRL_CIRCLE }, { ICON_CHARGE, PSP_CTRL_RTRIGGER | PSP_CTRL_TRIANGLE | PSP_CTRL_CIRCLE } },
+    [10] = { AIM, { ICON_CHARGE, PSP_CTRL_CIRCLE }, { ICON_USE, PSP_CTRL_TRIANGLE } },
 };
 #undef GUARD
 #undef AIM
@@ -866,9 +863,15 @@ static int skills_now(skill out[SKILLS]) {
 }
 /* Where button i of n is: the column is centred on the group. */
 static void skill_pos(const layout *L, int i, int n, float *x, float *y) {
-    *x = L->x[G_SKILL];
-    *y = L->y[G_SKILL] + (i - (n - 1) / 2.0f) * skill_r(L) * 2.4f;
-}
+    const float ax = L->x[G_ATTACK], ay = L->y[G_ATTACK];
+    const float arc_r = attack_r(L) + skill_r(L) * 1.45f;
+    const float a0 = -2.3561945f, a1 = -1.15f;
+    const float t = (n <= 1) ? 0.5f : (float)i / (float)(n - 1);
+    const float ang = a0 + (a1 - a0) * t;
+    const float ox = L->x[G_SKILL] - (L->w - 0.56f * L->h);
+    const float oy = L->y[G_SKILL] - (0.50f * L->h);
+    *x = ax + cosf(ang) * arc_r + ox;
+    *y = ay + sinf(ang) * arc_r + oy;
 /* L, R, Select and Start are pills: half their width and height. */
 static void pill_size(const layout *L, int g, float *hw, float *hh) {
     const int shoulder = g == G_L || g == G_R;
@@ -1317,10 +1320,10 @@ static void touch_update(float w, float h) {
              * the camera with it): sideways turns, up and down (a longer drag,
              * so a sideways one does not tilt too) look up and down. */
             const float dx = f->x - f->sx, dy = f->y - f->sy;
-            if (dx > L.h * 0.04f) b |= PSP_CTRL_RIGHT;
-            if (dx < -L.h * 0.04f) b |= PSP_CTRL_LEFT;
-            if (g_swipe_tilt && dy > L.h * 0.08f) b |= PSP_CTRL_DOWN;
-            if (g_swipe_tilt && dy < -L.h * 0.08f) b |= PSP_CTRL_UP;
+            if (dx > L.h * 0.022f) b |= PSP_CTRL_RIGHT;
+            if (dx < -L.h * 0.022f) b |= PSP_CTRL_LEFT;
+            if (g_swipe_tilt && dy > L.h * 0.045f) b |= PSP_CTRL_DOWN;
+            if (g_swipe_tilt && dy < -L.h * 0.045f) b |= PSP_CTRL_UP;
             rx = f->sx;
             ry = f->sy;
             rheld = 1;
